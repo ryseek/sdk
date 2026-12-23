@@ -2,6 +2,8 @@
 #include "nbt/app/hud.hpp"
 #include "nbt/app/clock.hpp"
 #include <stdlib.h>
+#include <poll.h>
+#include <errno.h>
 #include <sys/socket.h>
 #include <fcntl.h>
 namespace nbt {
@@ -78,6 +80,46 @@ bool Hud::draw(const Canvas& canvas) {
   nbt_hud_frame f = nbt_hud_make(NBT_HUD_DRAW, monotonic_ms(), 0, canvas.data_.detail);
   memcpy(f.label, canvas.data_.label, sizeof(f.label));
   return send(fd_, &f, sizeof(f), 0) == sizeof(f);
+}
+bool Hud::requestVideo() {
+  return send_frame(nbt_hud_make(NBT_HUD_VIDEO_QUERY, monotonic_ms()), "");
+}
+Hud::Format Hud::videoTarget() {
+  return features() & Video ? static_cast<Format>(nbt_hud_number(features_)) : AutoFit;
+}
+bool Hud::video(const void* bgra, size_t bytes, Format format) {
+  if (!bgra || !bytes || bytes != nbt_hud_video_bytes(format) || !(features() & Video))
+    return false;
+  const uint32_t target = nbt_hud_number(features_);
+  if (target && format != AutoFit && target != static_cast<unsigned>(format)) return false;
+  const uint64_t stamp = monotonic_ms();
+  if (!stamp) return false;
+  nbt_hud_packet packet;
+  for (size_t pos = 0; pos < bytes;) {
+    packet.frame = nbt_hud_make(NBT_HUD_VIDEO, stamp, static_cast<uint32_t>(pos),
+                                static_cast<uint8_t>(format));
+    const size_t size = nbt_hud_size(packet.frame);
+    const size_t part = size - sizeof(packet.frame);
+    memcpy(packet.pixels, static_cast<const uint8_t*>(bgra) + pos, part);
+    for (;;) {
+      const uint64_t elapsed = monotonic_ms() - stamp;
+      if (elapsed >= 250) return false;
+      const ssize_t sent = send(fd_, &packet, size, MSG_NOSIGNAL);
+      if (sent == static_cast<ssize_t>(size)) break;
+      // Some local datagram stacks report a full peer queue as ENOBUFS
+      // while poll still reports the sending socket writable.
+      if (sent < 0 && errno == ENOBUFS) {
+        (void)poll(nullptr, 0, 1);
+        continue;
+      }
+      if (sent >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) return false;
+      pollfd writable = {fd_, POLLOUT, 0};
+      if (poll(&writable, 1, static_cast<int>(250 - elapsed)) <= 0 || !(writable.revents & POLLOUT))
+        return false;
+    }
+    pos += part;
+  }
+  return true;
 }
 bool Hud::clear() {
   return send_frame(nbt_hud_make(NBT_HUD_CLEAR, monotonic_ms()), "");

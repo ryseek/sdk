@@ -4,8 +4,7 @@
 #include "nbt/hud_wire.h"
 namespace nbt {
 namespace app {
-// Native bridge 1.25. Keep one instance per application. Nonblocking, no
-// background thread. Refresh at 2-5 Hz while the information is current.
+// Native bridge 1.25. Use one instance on one thread. Refresh typed output at 2-5 Hz.
 class Hud {
  public:
   enum Feature {
@@ -13,7 +12,8 @@ class Hud {
     Instruments = NBT_HUD_INSTRUMENTS,
     Guidance = NBT_HUD_GUIDANCE,
     Map = NBT_HUD_MAP,
-    Graphics = NBT_HUD_GRAPHICS
+    Graphics = NBT_HUD_GRAPHICS,
+    Video = NBT_HUD_STREAM
   };
   enum Gear {
     Unknown = 0,
@@ -77,6 +77,20 @@ class Hud {
     nbt_hud_frame data_;
   };
   bool draw(const Canvas& canvas);
+  // Opt in once, then wait for features() & Video. Canvas works before the
+  // receiver selects a native format. One tightly packed BGRA8 frame per call.
+  enum Format {
+    AutoFit = NBT_HUD_CANVAS,
+    Hud277x160 = NBT_HUD_277_160,
+    Cluster620x313 = NBT_HUD_620_313,
+    Cluster460x237 = NBT_HUD_460_237,
+    Hud250x116 = NBT_HUD_250_116,
+    Hud184x89 = NBT_HUD_184_89
+  };
+  bool requestVideo();
+  Format videoTarget();
+  // Bounds backpressure to 250 ms. Success means queued, not displayed.
+  bool video(const void* bgra, size_t bytes, Format format = AutoFit);
   bool clear();
 
  private:

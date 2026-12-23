@@ -945,6 +945,26 @@ static void test_hud() {
   nbt_hud_packet packet;
   CHECK(recv(fd[1], &packet, sizeof(packet), 0) == sizeof(packet) &&
         packet.frame.kind == NBT_HUD_IMAGE);
+  static uint8_t frame[184 * 89 * 4];
+  CHECK(!hud.video(frame, sizeof(frame), Hud::Hud184x89));
+  CHECK(hud.requestVideo() && recv(fd[1], &f, sizeof(f), 0) == sizeof(f) &&
+        f.kind == NBT_HUD_VIDEO_QUERY);
+  f = nbt_hud_make(NBT_HUD_FEATURES, nbt::app::monotonic_ms(), Hud::Hud184x89, Hud::Video);
+  CHECK(send(fd[1], &f, sizeof(f), 0) == sizeof(f));
+  CHECK(hud.videoTarget() == Hud::Hud184x89);
+  CHECK(!hud.video(frame, sizeof(frame) - 1, Hud::Hud184x89));
+  CHECK(!hud.video(frame, 277 * 160 * 4, Hud::Hud277x160));
+  for (size_t i = 0; i < sizeof(frame); ++i) frame[i] = static_cast<uint8_t>(i);
+  CHECK(hud.video(frame, sizeof(frame), Hud::Hud184x89));
+  for (size_t at = 0; at < sizeof(frame);) {
+    const ssize_t n = recv(fd[1], &packet, sizeof(packet), MSG_DONTWAIT);
+    CHECK(n > static_cast<ssize_t>(sizeof(f)) && packet.frame.kind == NBT_HUD_VIDEO);
+    CHECK(nbt_hud_number(packet.frame) == at && packet.frame.detail == Hud::Hud184x89 &&
+          nbt_hud_size(packet.frame) == static_cast<size_t>(n));
+    const size_t bytes = static_cast<size_t>(n) - sizeof(f);
+    CHECK(at + bytes <= sizeof(frame) && !memcmp(frame + at, packet.pixels, bytes));
+    at += bytes;
+  }
   close(fd[0]);
   close(fd[1]);
 }

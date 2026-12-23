@@ -729,7 +729,7 @@ hud.clear();
 ```
 
 Choose one current item per app. Manager selects the content across apps.
-Methods return whether the nonblocking send succeeded. Only the car can
+The typed methods use nonblocking sends. Only the car can
 confirm where it appeared. Read `features()` regularly, including after
 startup and route changes. Zero means no current offer. Each feature is
 independent, so test bits individually.
@@ -770,3 +770,36 @@ The navigation field is shared. Vehicle settings determine whether it
 appears in the cluster or HUD. Manager queues the latest request per
 app, rotates equal priorities and gives navigation precedence. Continue
 refreshing while waiting. A successful send never guarantees display.
+
+### Full-colour HUD frames
+
+The [Manager fork](https://github.com/ryseek/manager/blob/main/docs/hud-bridge.md)
+adds streaming to the same `hud` grant. Migrate any former `KombiVideo`
+client by replacing `kombi-video` with `hud` in the manifest and rebuilding.
+Use a single `Hud` on a rendering thread. The queue handles ownership.
+An unsupported Manager never advertises `Hud::Video`.
+
+```cpp
+// Once, after hud.init()
+hud.requestVideo();
+
+// For each complete frame, while the feature is offered
+if (hud.features() & Hud::Video) {
+  hud.video(bgra, bytes);  // 620 x 313, tightly packed BGRA8
+}
+
+// On stop
+hud.clear();
+```
+
+The optional third parameter is a `Hud::Format`. Default `AutoFit`
+centre-crops and scales the canvas. For native output, check `videoTarget()`
+and send a matching frame using `Hud277x160`, `Cluster620x313`,
+`Cluster460x237`, `Hud250x116` or `Hud184x89`. The receiver chooses the
+destination. Before it opens, `videoTarget()` can return `AutoFit`.
+
+`video()` waits up to 250 ms for socket space. A failed submission can be
+dropped. Send a fresh frame on the next update. Success means the pieces
+were queued. Manager displays only complete, current frames while parked.
+The 6WB terminals are suited to slowly changing bitmaps. Keep critical
+information on the primary display.
